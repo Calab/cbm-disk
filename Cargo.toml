@@ -1,7 +1,8 @@
 [package]
 name = "cbm-disk"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
+rust-version = "1.88"
 authors = ["Steve Norton", "Claude AI"]
 description = "Read and write Commodore disk images (D64, D71, D81) and their CBM DOS file systems"
 license = "MIT OR Apache-2.0"

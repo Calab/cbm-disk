@@ -9,7 +9,8 @@ It behaves like the real drives: new files get their blocks the way the
 in VICE with the real drive ROMs (block for block against what the
 drives write, and the drives' own validate command).
 
-**Status:** new; not yet on crates.io, and the API may still change.
+**Status:** complete for the formats above; not yet on crates.io. Needs
+Rust 1.88 or later.
 
 > **Warning:** use at your own risk. There is no warranty. You are
 > responsible for your own files: keep backups. The authors are not
@@ -21,7 +22,7 @@ Add it to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-cbm-disk = { git = "https://github.com/Calab/cbm-disk" }
+cbm-disk = { git = "https://github.com/Calab/cbm-disk", tag = "v1.0.0" }
 ```
 
 Then:
