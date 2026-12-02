@@ -10,7 +10,8 @@ in VICE with the real drive ROMs (block for block against what the
 drives write, and the drives' own validate command).
 
 **Status:** version 0.1, complete for the formats above. The API may
-still change before 1.0. Needs Rust 1.88 or later.
+still change before 1.0. Needs Rust 1.88 or later. Crate is available
+on [crates.io](https://crates.io/crates/cbm-disk).
 
 > **Warning:** use at your own risk. There is no warranty. You are
 > responsible for your own files: keep backups. The authors are not
