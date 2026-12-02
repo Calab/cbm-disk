@@ -4,15 +4,19 @@ A standalone Rust library for Commodore disk images (D64, D71, D81) and
 their CBM DOS file system, built the same way as atari-disk
 (`~/Coding/atari-disk`): same design, new code. Started 2026-11-25 for
 Steve's Commodore editor. Licence MIT OR Apache-2.0. Repo:
-github.com/Calab/cbm-disk. The agreed plan and test findings are in
-`tmp/PLAN.md`.
+github.com/Calab/cbm-disk. Working notes (how the drive behaviour was checked, sample
+oddities) are in `private/PLAN.md`; the design and findings are in
+`src/formats.rs`.
 
 ## Working with Steve
 - Steve Norton is the author, new to Rust: explain cargo steps plainly.
   Uses VS Code on Ubuntu.
 - Commit only when asked; end messages with the Co-Authored-By line. Only
   push after confirming. `gh` is installed.
-- Files for Steve to review go in `tmp/` (git-ignored).
+- `private/` (git-ignored) holds what we keep but don't publish: notes,
+  plans, tools. Files for Steve to review go there. `private/tmp/` is
+  scratch: one-off tests, screenshots, test disks. There is no `tmp/` in
+  the project root.
 - Discuss and agree a plan before starting work on anything new.
 - CI must pass `cargo fmt --check`, `cargo clippy --all-targets -- -D
   warnings` and `cargo test`. No dependencies.
@@ -21,7 +25,7 @@ github.com/Calab/cbm-disk. The agreed plan and test findings are in
 
 ## Design (agreed with Steve)
 - Copy atari-disk's approach wherever possible; if it has a shortcoming,
-  note it in `tmp/PLAN.md` and update atari-disk too (Steve, 2026-11-25).
+  note it in `private/PLAN.md` and update atari-disk too (Steve, 2026-11-25).
 - Mirrors atari-disk's API (`Volume`, `DiskImage`, `DirEntry`, `Features`,
   `validate`, `sector_map`, ...). No file I/O; every change all or nothing.
 - **Mimic the real Commodore drives as closely as possible.** The real
