@@ -10,7 +10,8 @@ repository = "https://github.com/Calab/cbm-disk"
 readme = "README.md"
 keywords = ["commodore", "c64", "d64", "disk-image", "retro"]
 categories = ["filesystem", "emulators", "parser-implementations"]
-# Only what a user of the library needs.
-include = ["src/**", "README.md", "LICENSE-*"]
+# What a user of the library needs: the code, the examples and the docs.
+# (The sample-image tests are left out: the images aren't in the repository.)
+include = ["src/**", "examples/**", "README.md", "LICENSE-*"]
 
 [dependencies]
