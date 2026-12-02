@@ -10,8 +10,8 @@ github.com/Calab/cbm-disk. The agreed plan and test findings are in
 ## Working with Steve
 - Steve Norton is the author, new to Rust: explain cargo steps plainly.
   Uses VS Code on Ubuntu.
-- Commit only when asked; end messages with the Co-Authored-By line. Never
-  push. `gh` is not installed.
+- Commit only when asked; end messages with the Co-Authored-By line. Only
+  push after confirming. `gh` is installed.
 - Files for Steve to review go in `tmp/` (git-ignored).
 - Discuss and agree a plan before starting work on anything new.
 - CI must pass `cargo fmt --check`, `cargo clippy --all-targets -- -D

@@ -9,8 +9,8 @@ It behaves like the real drives: new files get their blocks the way the
 in VICE with the real drive ROMs (block for block against what the
 drives write, and the drives' own validate command).
 
-**Status:** complete for the formats above; not yet on crates.io. Needs
-Rust 1.88 or later.
+**Status:** version 0.1, complete for the formats above. The API may
+still change before 1.0. Needs Rust 1.88 or later.
 
 > **Warning:** use at your own risk. There is no warranty. You are
 > responsible for your own files: keep backups. The authors are not
@@ -22,7 +22,7 @@ Add it to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-cbm-disk = { git = "https://github.com/Calab/cbm-disk", tag = "v1.0.0" }
+cbm-disk = "0.1"
 ```
 
 Then:
@@ -73,14 +73,33 @@ and G64 (raw GCR) images.
 
 ## Running the examples and tests
 
+Short examples, in `examples/`, each a complete program:
+
 ```sh
-cargo run --example ls -- GAMES.D64   # list a disk and check it
+cargo run --example ls -- GAMES.D64                  # list a disk and check it
+cargo run --example extract -- GAMES.D64 PACMAN p.prg  # read a file
+cargo run --example add -- GAMES.D64 HELLO hello.prg   # write a file
+cargo run --example sectors -- GAMES.D64 18 0        # look at a sector
+cargo run --example new-disk -- NEW.D81 "MY DISK" 01 # make a new disk
+```
+
+And:
+
+```sh
 cargo test                            # the tests
 cargo doc --open                      # the documentation
 ```
 
 Real disk images in `samples/D64`, `samples/D71` and `samples/D81` are
 tested too when present (they aren't in the repository).
+
+## Support
+
+This is maintained in spare time, on a best-effort basis, with no
+promised response times. Bug reports are welcome as GitHub issues; the
+most useful ones say what you did, what you expected, and include a
+small disk image that shows the problem. See `CONTRIBUTING.md` and
+`SECURITY.md`.
 
 ## Licence
 
