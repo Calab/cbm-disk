@@ -113,7 +113,7 @@ fn writing_to_sound_samples_keeps_them_sound() {
     for path in images() {
         let (_, mut vol) = open(&path);
         if vol.file_system() != FileSystem::CbmDos
-            || !vol.validate().unwrap().is_empty()
+            || !vol.validate_strict().unwrap().is_empty()
             || vol.blocks_free() < 3
         {
             continue;
@@ -124,7 +124,7 @@ fn writing_to_sound_samples_keeps_them_sound() {
             Err(Error::DirectoryFull | Error::DiskFull { .. }) => continue,
             Err(e) => panic!("{}: {e}", path.display()),
         }
-        let problems: Vec<Problem> = vol.validate().unwrap();
+        let problems: Vec<Problem> = vol.validate_strict().unwrap();
         assert!(problems.is_empty(), "{}: {problems:?}", path.display());
         assert_eq!(vol.read("CBM-DISK TEST").unwrap(), [0x41; 600]);
         // The new file takes the first empty slot, as the drive does;
@@ -136,7 +136,11 @@ fn writing_to_sound_samples_keeps_them_sound() {
             .collect();
         assert_eq!(others, before, "{}", path.display());
         vol.delete("CBM-DISK TEST").unwrap();
-        assert!(vol.validate().unwrap().is_empty(), "{}", path.display());
+        assert!(
+            vol.validate_strict().unwrap().is_empty(),
+            "{}",
+            path.display()
+        );
     }
 }
 
@@ -175,4 +179,34 @@ fn sample_file_systems() {
         };
         assert_eq!(vol.file_system(), expected, "{}", path.display());
     }
+}
+
+/// What `validate` (damage) and `validate_strict` (everything) say about the
+/// real samples: the strict list holds the damage and the irregularities
+/// the drive puts up with. Run with `--nocapture` for the counts.
+#[test]
+fn samples_damage_and_irregularities() {
+    use cbm_disk::Severity;
+    let (mut disks, mut damaged, mut odd_only) = (0, 0, 0);
+    for path in images() {
+        let (_, vol) = open(&path);
+        if vol.file_system() != FileSystem::CbmDos {
+            continue;
+        }
+        disks += 1;
+        let all = vol.validate_strict().unwrap();
+        let damage = vol.validate().unwrap();
+        assert!(damage.iter().all(|p| p.severity() == Severity::Damage));
+        assert_eq!(
+            damage.len(),
+            all.iter()
+                .filter(|p| p.severity() == Severity::Damage)
+                .count(),
+            "{}",
+            path.display()
+        );
+        damaged += usize::from(!damage.is_empty());
+        odd_only += usize::from(damage.is_empty() && !all.is_empty());
+    }
+    println!("{disks} CBM DOS samples: {damaged} with damage, {odd_only} with only irregularities");
 }

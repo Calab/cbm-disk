@@ -2,17 +2,28 @@
 //!
 //! ```text
 //! cargo run --example ls -- GAMES.D64
+//! cargo run --example ls -- GAMES.D64 -s    # strict: report irregularities too
 //! ```
 //!
 //! Shows the disk as the drive's directory listing would (`LOAD"$",8`),
 //! with every 1581 subdirectory listed in turn, then any problems
-//! `validate` finds.
+//! `validate` finds (with `-s`, `validate_strict`: the oddities the drive
+//! puts up with as well as the damage).
 
-use cbm_disk::{DiskImage, FileSystem, Volume, petscii::petscii_to_ascii};
+use cbm_disk::{DiskImage, FileSystem, Severity, Volume, petscii::petscii_to_ascii};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let Some(path) = std::env::args().nth(1) else {
-        eprintln!("usage: cargo run --example ls -- DISK.D64");
+    let mut strict = false;
+    let mut path = None;
+    for arg in std::env::args().skip(1) {
+        if arg == "-s" {
+            strict = true;
+        } else {
+            path = Some(arg);
+        }
+    }
+    let Some(path) = path else {
+        eprintln!("usage: cargo run --example ls -- DISK.D64 [-s]");
         std::process::exit(2);
     };
     let image = DiskImage::from_bytes(&std::fs::read(&path)?)?;
@@ -47,13 +58,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     list(&vol, b"", 0)?;
     println!("{} blocks free.", vol.blocks_free());
 
-    let problems = vol.validate()?;
+    let problems = if strict {
+        vol.validate_strict()?
+    } else {
+        vol.validate()?
+    };
     println!();
     if problems.is_empty() {
         println!("No problems found.");
     }
     for problem in problems {
-        println!("Problem: {problem}");
+        let kind = match problem.severity() {
+            Severity::Damage => "Problem",
+            _ => "Irregularity",
+        };
+        println!("{kind}: {problem}");
     }
     Ok(())
 }

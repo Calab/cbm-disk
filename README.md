@@ -63,8 +63,12 @@ converts the rest.
   them, move files between them. Paths use `/` as the 1581 does.
 - REL files and GEOS files are listed and read (GEOS VLIR files: the
   record index only, for now); they aren't written.
-- `validate()` checks a disk without changing it; `sector_map()` says
-  what every block holds.
+- `validate()` checks a disk without changing it and reports its damage
+  (what the real drive loses or refuses: shared blocks, broken chains,
+  a BAM count that makes every save fail, unclosed files, unreadable
+  blocks); `validate_strict()` reports the oddities the drive puts up with
+  too (lost blocks, bad blocks in free space). `sector_map()` says what
+  every block holds.
 - Full sector access (`read_sector`, `write_sector`) on any disk. A disk
   with no CBM DOS on it opens as raw, and C128 CP/M disks are recognised
   as CP/M: both give sector access only.

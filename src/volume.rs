@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::cbmdos::{self, Allocator, Bam, Dir, ExtraTracks, FileSystem, FileType, Raw};
-use crate::check::{self, Problem, SectorUse};
+use crate::check::{self, Problem, SectorUse, Severity};
 use crate::error::{Error, Result};
 use crate::image::{DiskImage, Layout, SECTOR_SIZE};
 use crate::petscii::{SHIFTED_SPACE, petscii_to_ascii, petscii_to_ascii_lower};
@@ -874,10 +874,16 @@ impl Volume {
         Ok(check::scan(&self.image).map)
     }
 
-    /// Check the whole disk, changing nothing: every file and directory
-    /// can be followed, no block is claimed twice, the BAM marks exactly
-    /// the blocks in use, its counts match its bitmaps, and every file
-    /// was closed. An empty list means the disk is sound. Fails with
+    /// Check the whole disk, changing nothing, and report its **damage**: what
+    /// makes the real drive lose or refuse a file or the disk. Every file and
+    /// directory can be followed, no block is claimed twice or marked free
+    /// while something uses it, every track's free count matches its bitmap
+    /// (the drive answers `71 DIR ERROR` to every write if not), every file
+    /// was closed (the drive won't read one that wasn't), and no block of a
+    /// file can't be read (a `.d64` with error information). Things that are
+    /// merely unusual, which the drive puts up with, are left out:
+    /// [`Volume::validate_strict`] has those too, and [`Problem::severity`] says
+    /// which is which. An empty list means the disk is sound. Fails with
     /// [`Error::Unsupported`] unless the disk is CBM DOS.
     ///
     /// ```
@@ -891,6 +897,27 @@ impl Volume {
     /// # Ok::<(), cbm_disk::Error>(())
     /// ```
     pub fn validate(&self) -> Result<Vec<Problem>> {
+        Ok(self
+            .validate_strict()?
+            .into_iter()
+            .filter(|p| p.severity() == Severity::Damage)
+            .collect())
+    }
+
+    /// Like [`Volume::validate`], but reports everything unusual about the
+    /// disk, not only the damage: the [`Severity::Irregularity`] problems too,
+    /// which the real drive copes with, such as blocks marked in use that nothing
+    /// uses (lost space, which the drive's own validate command frees) and
+    /// unreadable blocks in free space. Each problem says which it is.
+    ///
+    /// ```
+    /// use cbm_disk::{Layout, Volume};
+    ///
+    /// let vol = Volume::format(Layout::D64, b"", *b"00")?;
+    /// assert!(vol.validate_strict()?.is_empty());
+    /// # Ok::<(), cbm_disk::Error>(())
+    /// ```
+    pub fn validate_strict(&self) -> Result<Vec<Problem>> {
         self.need_files()?;
         Ok(check::scan(&self.image).problems)
     }
@@ -1541,7 +1568,12 @@ mod tests {
         bam.set(&mut image, 1, 0, false).unwrap();
         image.sector_mut(18, 0).unwrap()[4 * 2] = 5;
         let vol = Volume::open(image).unwrap();
-        let problems = vol.validate().unwrap();
+        // (A lost block only costs space, so only the strict check reports it.)
+        let problems = vol.validate_strict().unwrap();
+        assert!(!vol.validate().unwrap().contains(&Problem::Unowned {
+            track: 1,
+            sector: 0
+        }));
         assert!(problems.contains(&Problem::MarkedFree {
             track: start.0,
             sector: start.1,
@@ -1559,6 +1591,110 @@ mod tests {
         for p in &problems {
             assert!(!p.to_string().is_empty());
         }
+    }
+
+    #[test]
+    fn problems_are_graded_by_what_the_real_drive_does() {
+        use crate::{Problem, Severity};
+        let damage = [
+            Problem::MarkedFree {
+                track: 1,
+                sector: 0,
+                owner: SectorUse::Free,
+            },
+            Problem::Shared {
+                track: 1,
+                sector: 0,
+                first: SectorUse::Free,
+                second: SectorUse::Free,
+            },
+            Problem::FreeCount {
+                dir: vec![],
+                track: 1,
+                recorded: 5,
+                counted: 0,
+            },
+            Problem::Damaged {
+                path: vec![],
+                why: String::new(),
+            },
+            Problem::Unclosed { path: vec![] },
+            Problem::UnreadableSector {
+                track: 1,
+                sector: 0,
+                code: 4,
+                owner: SectorUse::File(vec![]),
+            },
+            Problem::UnreadableSector {
+                track: 18,
+                sector: 0,
+                code: 4,
+                owner: SectorUse::System,
+            },
+        ];
+        for p in &damage {
+            assert_eq!(p.severity(), Severity::Damage, "{p:?}");
+        }
+        for p in [
+            Problem::Unowned {
+                track: 1,
+                sector: 0,
+            },
+            Problem::UnreadableSector {
+                track: 1,
+                sector: 0,
+                code: 4,
+                owner: SectorUse::Free,
+            },
+            Problem::UnreadableSector {
+                track: 1,
+                sector: 0,
+                code: 4,
+                owner: SectorUse::Unowned,
+            },
+        ] {
+            assert_eq!(p.severity(), Severity::Irregularity, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn unreadable_blocks_come_from_the_error_bytes() {
+        let mut vol = blank(Layout::D64);
+        vol.write("A", FileType::Prg, &[0; 300]).unwrap();
+        let start = vol.entry("A").unwrap().start;
+        let mut image = vol.image().clone();
+        image.set_error_byte(start.0, start.1, 4).unwrap(); // in the file
+        image.set_error_byte(30, 3, 5).unwrap(); // in free space
+        let vol = Volume::open(image).unwrap();
+        let problems = vol.validate_strict().unwrap();
+        let file = Problem::UnreadableSector {
+            track: start.0,
+            sector: start.1,
+            code: 4,
+            owner: SectorUse::File(b"A".to_vec()),
+        };
+        let free = Problem::UnreadableSector {
+            track: 30,
+            sector: 3,
+            code: 5,
+            owner: SectorUse::Free,
+        };
+        assert!(problems.contains(&file) && problems.contains(&free));
+        // only the one in the file is damage
+        let damage = vol.validate().unwrap();
+        assert!(damage.contains(&file) && !damage.contains(&free));
+        assert!(file.to_string().contains("data block not found (22)"));
+        // an ordinary error byte is no problem
+        let mut image = vol.image().clone();
+        image.set_error_byte(30, 3, 1).unwrap();
+        image.set_error_byte(start.0, start.1, 1).unwrap();
+        assert!(
+            Volume::open(image)
+                .unwrap()
+                .validate_strict()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

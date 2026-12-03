@@ -66,7 +66,7 @@ pub mod petscii;
 mod volume;
 
 pub use cbmdos::{ExtraTracks, FileSystem, FileType};
-pub use check::{Problem, SectorUse};
+pub use check::{Problem, SectorUse, Severity};
 pub use error::{Error, Result};
 pub use image::{DiskImage, Layout, SECTOR_SIZE};
 pub use volume::{DirEntry, Features, Geos, Volume};

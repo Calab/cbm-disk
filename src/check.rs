@@ -37,6 +37,25 @@ pub enum SectorUse {
     Outside,
 }
 
+/// How much a [`Problem`] matters: whether the real drive loses data or
+/// refuses to work with the disk, or just puts up with an oddity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Severity {
+    /// Something the real drive can't cope with: it overwrites or loses a
+    /// file's blocks, can't follow a file, refuses to read a file
+    /// that was never closed, or refuses to write to the disk (`71 DIR ERROR`:
+    /// a track's free count disagrees with its bitmap), or a block of a
+    /// file or the disk's own records that can't be read.
+    Damage,
+    /// A departure from what the drive writes that it copes with: blocks
+    /// marked in use that nothing uses (lost space), or a block that can't be
+    /// read in free space (a bad block marked out of use, or what copy
+    /// protection leaves). [`crate::Volume::validate_strict`] reports these;
+    /// [`crate::Volume::validate`] doesn't.
+    Irregularity,
+}
+
 /// A problem [`crate::Volume::validate`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -90,11 +109,67 @@ pub enum Problem {
         why: String,
     },
     /// A file that was never closed (a "splat" file, `*PRG` in a
-    /// listing). The drive's validate command deletes these.
+    /// listing). The real drive won't read one (`60 WRITE FILE OPEN`), and its
+    /// validate command deletes them.
     Unclosed {
         /// Its path (PETSCII).
         path: Vec<u8>,
     },
+    /// A block the disk's error information (the bytes some `.d64` files
+    /// carry after the sectors, from a read of the original) records as
+    /// unreadable. In a file, a directory or the disk's own records that is
+    /// [`Severity::Damage`]: the drive reports an error reading it. In free
+    /// space, or space used by nothing, it is an irregularity: a bad block
+    /// marked out of use, or what copy protection leaves.
+    UnreadableSector {
+        /// Its track.
+        track: u8,
+        /// Its sector.
+        sector: u8,
+        /// The error code recorded (2 header block not found, 3 no sync,
+        /// 4 data block not found, 5 data checksum error, 8 header checksum
+        /// error, 11 disk ID mismatch, ...).
+        code: u8,
+        /// What the block belongs to.
+        owner: SectorUse,
+    },
+}
+
+impl Problem {
+    /// Whether this is [`Severity::Damage`] or only an
+    /// [`Severity::Irregularity`]. The real drive was asked about each: it
+    /// cannot read an unclosed file, and a track whose free count and bitmap
+    /// disagree gets `71 DIR ERROR` for every write (nothing is overwritten,
+    /// but nothing can be saved until the drive's `V0:` puts it right); blocks
+    /// marked in use that nothing uses cost only space.
+    pub fn severity(&self) -> Severity {
+        match self {
+            Problem::Unowned { .. } => Severity::Irregularity,
+            Problem::UnreadableSector {
+                owner:
+                    SectorUse::Free | SectorUse::Unowned | SectorUse::Reserved | SectorUse::Outside,
+                ..
+            } => Severity::Irregularity,
+            _ => Severity::Damage,
+        }
+    }
+}
+
+/// What a recorded read error code means, as the drive's error number.
+fn error_text(code: u8) -> String {
+    match code {
+        2 => "header block not found (20)".into(),
+        3 => "no sync character (21)".into(),
+        4 => "data block not found (22)".into(),
+        5 => "data block checksum error (23)".into(),
+        6 => "write verify error (25)".into(),
+        7 => "write protect on (26)".into(),
+        8 => "header block checksum error (27)".into(),
+        9 => "write error (28)".into(),
+        11 => "disk ID mismatch (29)".into(),
+        15 => "drive not ready (74)".into(),
+        n => format!("error code {n}"),
+    }
 }
 
 fn path_text(p: &[u8], what: &str) -> String {
@@ -165,6 +240,16 @@ impl fmt::Display for Problem {
             Problem::Unclosed { path } => {
                 write!(f, "file {} was never closed", petscii_to_ascii(path))
             }
+            Problem::UnreadableSector {
+                track,
+                sector,
+                code,
+                owner,
+            } => write!(
+                f,
+                "block {track}/{sector} can't be read ({}); it is {owner}",
+                error_text(*code)
+            ),
         }
     }
 }
@@ -452,6 +537,23 @@ pub(crate) fn scan(image: &DiskImage) -> Scan {
             && matches!(map[i], SectorUse::Free | SectorUse::Outside)
         {
             map[i] = owner.clone();
+        }
+    }
+    // Blocks the disk's error information says can't be read.
+    if image.has_error_bytes() {
+        for (t, sec) in layout.sectors() {
+            let Some(code) = image.error_byte(t, sec) else {
+                continue;
+            };
+            if code > 1 {
+                let i = layout.index(t, sec).expect("on disk");
+                w.problems.push(Problem::UnreadableSector {
+                    track: t,
+                    sector: sec,
+                    code,
+                    owner: map[i].clone(),
+                });
+            }
         }
     }
     Scan {

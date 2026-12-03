@@ -205,3 +205,25 @@
 //!
 //! The 1541's `@:` save-and-replace writes the new file before freeing the
 //! old one (and has a famous bug); this crate frees the old blocks first.
+//!
+//! # Damage and irregularities
+//! [`crate::Volume::validate`] reports **damage**: what makes the real drive
+//! lose a file or refuse to work with the disk. [`crate::Volume::validate_strict`]
+//! reports the **irregularities** too, which the drive puts up with. Each
+//! was tried on a real 1541 (x64sc with the real drive ROM, a BASIC program
+//! saving files and reading one back, and the drive's own `V0:`):
+//!
+//! | Problem | The real drive | Grade |
+//! |---|---|---|
+//! | A block a file uses is marked free, or two files share one | it gives the block to a new file and overwrites the old one | damage |
+//! | A chain can't be followed | the file can't be read | damage |
+//! | A track's free count disagrees with its bitmap (too high *or* too low) | every save on a disk that needs that track gets `71 DIR ERROR`; nothing is overwritten, but nothing can be saved until `V0:` corrects the BAM | damage |
+//! | A file was never closed (`*PRG`) | opening it to read gives `60 WRITE FILE OPEN`, and `V0:` deletes it | damage |
+//! | A block a file, a directory or the BAM uses can't be read (a `.d64` with error information) | an error reading it | damage |
+//! | Blocks marked in use that nothing uses | saving and `V0:` work as usual; the space is lost until `V0:` frees it | irregularity |
+//! | A block in free space can't be read (error information) | a bad block marked out of use, or what copy protection leaves; nothing uses it | irregularity |
+//!
+//! A `.d64` file's error information is one byte for each sector after the
+//! sectors; 1 (or 0) means no error, and 2 to 15 are the codes the drive
+//! records for a failed read (2 header block not found, 3 no sync, 4 data
+//! block not found, 5 data checksum, 8 header checksum, 11 disk ID mismatch).
