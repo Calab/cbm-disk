@@ -1217,7 +1217,7 @@ fn write_file(
         None => {
             // Check for room first, so a full disk doesn't grow the
             // directory for nothing.
-            let needed = data.len().max(1).div_ceil(cbmdos::BLOCK_DATA) as u32;
+            let needed = cbmdos::blocks_taken(data.len()) as u32;
             let free = Allocator {
                 bam,
                 dir,
@@ -1323,7 +1323,9 @@ mod tests {
     #[test]
     fn replacing_frees_the_old_blocks_first() {
         let mut vol = blank(Layout::D64);
-        let all = 664 * 254;
+        // (An exact multiple of 254 bytes takes one block more, so these are one
+        // byte short.)
+        let all = 664 * 254 - 1;
         vol.write("BIG", FileType::Prg, &vec![1; all - 254])
             .unwrap();
         assert_eq!(vol.blocks_free(), 1);
@@ -1397,11 +1399,47 @@ mod tests {
     }
 
     #[test]
+    fn an_exact_multiple_of_a_block_uses_one_more_as_the_drive_does() {
+        let mut vol = blank(Layout::D64);
+        // 254 bytes fill a block, and the drive has already allocated the next:
+        // it stays marked in use, linked to nothing (found on a real 1541).
+        vol.write("A", FileType::Prg, &[1; 254]).unwrap();
+        assert_eq!(vol.entry("A").unwrap().blocks, 1);
+        assert_eq!(vol.blocks_free(), 662);
+        assert_eq!(vol.read("A").unwrap(), [1; 254]);
+        let lost = vol.validate_strict().unwrap();
+        assert_eq!(lost.len(), 1);
+        assert!(matches!(lost[0], Problem::Unowned { .. }));
+        assert!(vol.validate().unwrap().is_empty()); // costs only space
+        // Any other length doesn't, and neither does the empty file.
+        let mut vol = blank(Layout::D64);
+        vol.write("B", FileType::Prg, &[1; 253]).unwrap();
+        vol.write("C", FileType::Prg, &[1; 255]).unwrap();
+        vol.write("D", FileType::Prg, b"").unwrap();
+        assert_eq!(vol.blocks_free(), 664 - 1 - 2 - 1);
+        assert!(vol.validate_strict().unwrap().is_empty());
+        // And a file that needs it isn't saved when only its own blocks are free:
+        // 3 blocks of data cost 4.
+        let mut vol = blank(Layout::D64);
+        vol.write("FILL", FileType::Prg, &vec![0; 254 * 660 - 1])
+            .unwrap();
+        assert_eq!(vol.blocks_free(), 4);
+        assert!(vol.fits("X", 762).unwrap());
+        vol.write("FILL2", FileType::Prg, &[0; 255]).unwrap();
+        assert!(matches!(
+            vol.write("X", FileType::Prg, &[0; 254 * 2]),
+            Err(Error::DiskFull { needed: 3, free: 2 })
+        ));
+    }
+
+    #[test]
     fn a_full_disk_leaves_everything_as_it_was() {
         let mut vol = blank(Layout::D64);
-        vol.write("A", FileType::Prg, &[0; 254 * 600]).unwrap();
+        vol.write("A", FileType::Prg, &[0; 254 * 600 - 1]).unwrap();
         let before = vol.image().clone();
-        let err = vol.write("B", FileType::Prg, &[0; 254 * 65]).unwrap_err();
+        let err = vol
+            .write("B", FileType::Prg, &[0; 254 * 65 - 1])
+            .unwrap_err();
         assert_eq!(
             err,
             Error::DiskFull {
@@ -1410,8 +1448,8 @@ mod tests {
             }
         );
         assert_eq!(vol.image(), &before);
-        assert!(vol.fits("B", 254 * 64).unwrap());
-        assert!(!vol.fits("B", 254 * 65).unwrap());
+        assert!(vol.fits("B", 254 * 64 - 1).unwrap());
+        assert!(!vol.fits("B", 254 * 65 - 1).unwrap());
     }
 
     #[test]
@@ -1433,7 +1471,7 @@ mod tests {
     #[test]
     fn d71_uses_both_sides_and_both_bams() {
         let mut vol = blank(Layout::D71);
-        vol.write("BIG", FileType::Prg, &vec![9; 254 * 1000])
+        vol.write("BIG", FileType::Prg, &vec![9; 254 * 1000 - 1])
             .unwrap();
         assert_eq!(vol.blocks_free(), 328);
         assert!(vol.validate().unwrap().is_empty());
@@ -1442,7 +1480,7 @@ mod tests {
         assert_eq!(map[at(53, 0)], SectorUse::System);
         assert_eq!(map[at(53, 1)], SectorUse::Reserved);
         assert_eq!(map[at(36, 0)], SectorUse::File(b"BIG".to_vec()));
-        assert_eq!(vol.read("BIG").unwrap().len(), 254 * 1000);
+        assert_eq!(vol.read("BIG").unwrap().len(), 254 * 1000 - 1);
     }
 
     #[test]
@@ -1590,6 +1628,98 @@ mod tests {
         );
         for p in &problems {
             assert!(!p.to_string().is_empty());
+        }
+    }
+
+    #[test]
+    fn every_layout_formats_saves_and_reopens() {
+        for layout in [Layout::D64, Layout::D71, Layout::D81] {
+            for error_bytes in [false, true] {
+                let mut vol = blank(layout);
+                if error_bytes {
+                    let mut image = vol.image().clone();
+                    image.set_error_bytes(true);
+                    vol = Volume::open(image).unwrap();
+                }
+                // Saved as a file and opened again, as a program would.
+                let again = |vol: &Volume| {
+                    let bytes = vol.image().to_bytes();
+                    Volume::open(DiskImage::from_bytes(&bytes).unwrap()).unwrap()
+                };
+                let fresh = again(&vol);
+                assert_eq!(fresh.file_system(), FileSystem::CbmDos, "{layout:?}");
+                assert_eq!(fresh.layout(), layout);
+                assert_eq!(fresh.disk_name(), Some(b"TEST".to_vec()));
+                assert_eq!(fresh.image().has_error_bytes(), error_bytes);
+                assert!(fresh.validate_strict().unwrap().is_empty(), "{layout:?}");
+                // Files, then saved and opened again.
+                vol.write("A", FileType::Prg, &[1; 3000]).unwrap();
+                vol.write("B", FileType::Seq, b"hello").unwrap();
+                if layout == Layout::D81 {
+                    vol.make_dir("SUB", 3).unwrap();
+                    vol.write("SUB/C", FileType::Prg, &[2; 700]).unwrap();
+                }
+                let second = again(&vol);
+                assert_eq!(second.file_system(), FileSystem::CbmDos);
+                assert_eq!(second.read("A").unwrap(), vec![1; 3000]);
+                assert_eq!(second.read("B").unwrap(), b"hello");
+                assert_eq!(second.blocks_free(), vol.blocks_free());
+                assert!(second.validate_strict().unwrap().is_empty(), "{layout:?}");
+                assert_eq!(second.image(), vol.image());
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_change_changes_nothing() {
+        for layout in [Layout::D64, Layout::D71, Layout::D81] {
+            let mut vol = blank(layout);
+            vol.write("A", FileType::Prg, &[1; 600]).unwrap();
+            vol.write("B", FileType::Seq, b"x").unwrap();
+            if layout == Layout::D81 {
+                vol.make_dir("SUB", 3).unwrap();
+            }
+            let before = vol.image().clone();
+            let big = vec![0; 1_000_000];
+            let long = "X".repeat(17);
+            // Every kind of change, each refused.
+            type Change<'a> = Box<dyn Fn(&mut Volume) -> Result<()> + 'a>;
+            let changes: Vec<(&str, Change)> = vec![
+                (
+                    "a name that is there",
+                    Box::new(|v| v.write("A", FileType::Prg, b"y")),
+                ),
+                (
+                    "a name that is too long",
+                    Box::new(|v| v.write(long.as_str(), FileType::Prg, b"y")),
+                ),
+                (
+                    "a file too big",
+                    Box::new(|v| v.write("BIG", FileType::Prg, &big)),
+                ),
+                (
+                    "rename to a name that is there",
+                    Box::new(|v| v.rename("A", "B")),
+                ),
+                ("rename what isn't", Box::new(|v| v.rename("MISSING", "Z"))),
+                (
+                    "rename to a bad name",
+                    Box::new(|v| v.rename("A", long.as_str())),
+                ),
+                ("delete what isn't", Box::new(|v| v.delete("MISSING"))),
+                ("lock what isn't", Box::new(|v| v.lock("MISSING"))),
+                ("unlock what isn't", Box::new(|v| v.unlock("MISSING"))),
+                ("move what isn't", Box::new(|v| v.move_to("MISSING", "SUB"))),
+                (
+                    "a disk name too long",
+                    Box::new(|v| v.set_disk_name(long.as_str())),
+                ),
+            ];
+            for (what, change) in changes {
+                assert!(change(&mut vol).is_err(), "{layout:?}: {what} was allowed");
+                assert_eq!(vol.image(), &before, "{layout:?}: {what} changed the disk");
+            }
+            assert!(vol.validate_strict().unwrap().is_empty());
         }
     }
 
@@ -1767,7 +1897,7 @@ mod tests {
         let mut vol = Volume::open(DiskImage::from_bytes(&image).unwrap()).unwrap();
         assert_eq!(vol.extra_tracks(), Some(ExtraTracks::Uncovered));
         assert_eq!(vol.blocks_free(), 664);
-        vol.write("ALL", FileType::Prg, &vec![0; 664 * 254])
+        vol.write("ALL", FileType::Prg, &vec![0; 664 * 254 - 1])
             .unwrap();
         assert!(matches!(
             vol.write("MORE", FileType::Prg, b"X"),
@@ -1785,7 +1915,7 @@ mod tests {
         let mut vol = Volume::open(DiskImage::from_bytes(&image).unwrap()).unwrap();
         assert_eq!(vol.extra_tracks(), Some(ExtraTracks::SpeedDos));
         assert_eq!(vol.blocks_free(), 664 + 85);
-        vol.write("ALL", FileType::Prg, &vec![0; 749 * 254])
+        vol.write("ALL", FileType::Prg, &vec![0; 749 * 254 - 1])
             .unwrap();
         assert!(vol.validate().unwrap().is_empty());
     }

@@ -7,7 +7,8 @@ subdirectories), and the CBM DOS files on them. No dependencies.
 It behaves like the real drives: new files get their blocks the way the
 1541, 1571 and 1581 choose them, and disks it writes have been checked
 in VICE with the real drive ROMs (block for block against what the
-drives write, and the drives' own validate command).
+drives write, and the drives' own validate command), including what they
+do with a file of exactly 254 bytes (they use one block more, and lose it).
 
 **Status:** version 0.1, complete for the formats above. The API may
 still change before 1.0. Needs Rust 1.88 or later. Crate is available
@@ -23,7 +24,7 @@ Add it to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-cbm-disk = "0.1"
+cbm-disk = "0.2"
 ```
 
 Then:
@@ -97,6 +98,15 @@ cargo doc --open                      # the documentation
 
 Real disk images in `samples/D64`, `samples/D71` and `samples/D81` are
 tested too when present (they aren't in the repository).
+
+`tests/vice_oracle.rs` replays random changes (saves, scratches, renames,
+and files saved on random free maps) on the real 1541, 1571 and 1581 drives
+in VICE and compares the disks block for block. It needs VICE and the drive
+ROMs, so it is ignored unless asked for:
+
+```sh
+cargo test --test vice_oracle -- --ignored --nocapture
+```
 
 ## Support
 

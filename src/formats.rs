@@ -202,6 +202,14 @@
 //!   on the 1541 and 1571 (18/1, 18/4, 18/7, ..., wrapping the same way),
 //!   1 at a time on the 1581.
 //! * Data never goes on the directory track (or track 53 of a 1571).
+//! * **A file of an exact multiple of 254 bytes** (other than none) uses
+//!   one block more than its chain: the drive allocates the next block as a
+//!   buffer fills, so one that ends full has already been given one, which it
+//!   leaves marked in use and linked to nothing (a "lost" block; found by
+//!   saving files on a real 1541 in VICE: with 3 blocks free a file of 762
+//!   bytes fails with a disk-full error, with 4 it saves in 3 blocks and the
+//!   fourth is lost). The extra block is the one the file would have gone on
+//!   into. It costs only space: the drive's own validate frees it.
 //!
 //! The 1541's `@:` save-and-replace writes the new file before freeing the
 //! old one (and has a famous bug); this crate frees the old blocks first.

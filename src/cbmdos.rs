@@ -783,9 +783,24 @@ pub(crate) fn grow_dir(
     Ok((dir.track, s))
 }
 
+/// The blocks a file of `len` bytes takes from the disk: those of its chain,
+/// and one more when its length is an exact multiple of a block's 254 bytes.
+/// The real drives allocate the next block as a buffer fills, so a file that
+/// ends with a full buffer has already been given one more, which they leave
+/// marked in use and linked to nothing (found by saving files on a real 1541 in
+/// VICE: with 3 blocks free a file of 762 bytes fails with a disk full error,
+/// and with 4 it saves in 3 blocks and leaves the fourth lost).
+pub(crate) fn blocks_taken(len: usize) -> usize {
+    if len == 0 {
+        return 1; // the empty file's carriage return
+    }
+    len.div_ceil(BLOCK_DATA) + usize::from(len.is_multiple_of(BLOCK_DATA))
+}
+
 /// Write `data` as a chain of new blocks; returns the first block and
-/// the number of blocks. An empty file gets one block holding a carriage
-/// return, as the drives write one.
+/// the number of blocks in the chain. An empty file gets one block holding a
+/// carriage return, as the drives write one. A file of an exact multiple of
+/// 254 bytes also uses up one more block, as the drives do: see [`blocks_taken`].
 pub(crate) fn write_chain(
     image: &mut DiskImage,
     alloc: &mut Allocator<'_>,
@@ -793,10 +808,11 @@ pub(crate) fn write_chain(
 ) -> Result<((u8, u8), u16)> {
     let data = if data.is_empty() { &[0x0D][..] } else { data };
     let needed = data.len().div_ceil(BLOCK_DATA);
+    let taken = blocks_taken(data.len());
     let free = alloc.available(image);
-    if needed as u32 > free {
+    if taken as u32 > free {
         return Err(Error::DiskFull {
-            needed: needed as u32,
+            needed: taken as u32,
             free,
         });
     }
@@ -809,6 +825,11 @@ pub(crate) fn write_chain(
     for _ in 1..needed {
         at = alloc.next(image, at.0, at.1)?.expect("counted");
         blocks.push(at);
+    }
+    if taken > needed {
+        // The block the drive had allocated for the file to go on into. It
+        // stays marked in use, and nothing links to it.
+        alloc.next(image, at.0, at.1)?.expect("counted");
     }
     for (i, piece) in data.chunks(BLOCK_DATA).enumerate() {
         let mut block = [0u8; SECTOR_SIZE];
